@@ -8,7 +8,7 @@ export const safe=(v:string)=>v.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,70)||'
 const read=(f:string)=>fs.readFileSync(f,'utf8').replace(/^\uFEFF/,'')
 export const json=(f:string)=>JSON.parse(read(f))
 export function atomic(f:string,v:unknown){const next=f+'.'+randomUUID()+'.tmp';fs.writeFileSync(next,JSON.stringify(v,null,2));fs.renameSync(next,f)}
-export function sources(file:string):Source[]{
+export function sources(file:string,profile?:string):Source[]{
  const root=path.dirname(file)
  if(file.endsWith('.json')){
   const a=json(file)
@@ -17,6 +17,10 @@ export function sources(file:string):Source[]{
  }
  const extra=path.join(root,'foley-dialogue.json')
  if(fs.existsSync(extra))return sources(extra)
+ if(profile){
+  const local=path.join(profile,'catalogs',digest(path.resolve(file).toLowerCase())+'.json')
+  if(fs.existsSync(local))return sources(local)
+ }
  throw Error('No dialogue catalog. Add foley-dialogue.json beside project.godot, or choose a dialogue JSON file.')
 }
 export function inbox(target:Target){return target.type==='blender'?target.path+'.foley':path.join(path.dirname(target.path),'.foley')}
@@ -27,6 +31,8 @@ export function connect(file:string):Target{
  const t:Target={type,label,id:randomUUID(),path:file,frame:1,fps:24,format:'clips',scene:''}
  const box=inbox(t)
  fs.mkdirSync(box,{recursive:true})
+ const ignore=path.join(box,'.gitignore')
+ if(!fs.existsSync(ignore))fs.writeFileSync(ignore,'*\n')
  if(type==='godot')fs.writeFileSync(path.join(box,'.gdignore'),'')
  const marker=path.join(box,'binding.json')
  if(fs.existsSync(marker)){
@@ -74,17 +80,55 @@ export async function prepare(audio:Audio,s:Scene,actors:Actor[],format:Target['
  if(previous&&previous.format!==format&&held.length)throw Error('Resolve held lines before changing the published format.')
  return {rows,held,kept}
 }
-export async function publish(audio:Audio,s:Scene,actors:Actor[],t:Target,signal:AbortSignal){
+export function editorScenes(t:Target){
+ if(t.type!=='godot')return []
+ const root=path.dirname(t.path),files:string[]=[]
+ function scan(folder:string){
+  for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
+   if(entry.name.startsWith('.')||entry.isSymbolicLink()||['addons','node_modules','foley_audio'].includes(entry.name))continue
+   const f=path.join(folder,entry.name)
+   if(entry.isDirectory()){if(!fs.existsSync(path.join(f,'project.godot')))scan(f)}
+   else if(/\.(tscn|scn)$/i.test(entry.name))files.push('res://'+path.relative(root,f).replaceAll('\\','/'))
+  }
+ }
+ scan(root)
+ return files.sort()
+}
+function packages(box:string,t:Target){
+ return fs.readdirSync(box).filter(f=>/^scene-[a-f0-9]{32}\.json$/.test(f)).sort().map(f=>json(path.join(box,f))).filter(m=>m.target===t.id)
+}
+export async function publish(audio:Audio,s:Scene,actors:Actor[],t:Target,signal:AbortSignal,projectId=''){
  const box=inbox(t)
  if(!fs.existsSync(t.path)||json(path.join(box,'binding.json')).id!==t.id)throw Error('Reconnect this project before publishing.')
+ const index=path.join(box,'foley-project.json')
+ const registry=fs.existsSync(index)?json(index):null
+ if(registry&&(registry.version!==1||registry.destination!==t.id||registry.projectId!==projectId))throw Error('This destination belongs to another Studio project. Link a separate project copy.')
+ if(t.type==='blender'&&!t.scene.trim())throw Error('Enter the exact saved Blender scene name.')
+ if(t.type==='godot'&&t.scene&&!editorScenes(t).includes(t.scene))throw Error('Choose an existing Godot scene, or use event playback.')
+ if(!s.name.trim())throw Error('Scene name is required.')
  const folder=path.join(box,'audio')
  fs.mkdirSync(folder,{recursive:true})
  const name='scene-'+digest(s.id),file=path.join(box,name+'.json')
  const prev=fs.existsSync(file)?json(file):undefined
  const result=await prepare(audio,s,actors,t.format,folder,signal,prev)
- const revision=randomUUID()
- atomic(file,{version:1,target:t.id,revision,previous:prev?.revision||'',sceneId:s.id,name:s.name,format:t.format,scene:t.scene,frame:t.frame,fps:t.fps,...result})
- return {count:result.rows.length-result.kept.length,held:result.held,revision}
+ if(t.type==='godot'){
+  const others=packages(box,t).filter(m=>m.sceneId!==s.id)
+  if(others.some(m=>m.name===s.name))throw Error('This scene name is already published. Use a unique name.')
+  if(t.scene&&others.some(m=>m.scene===t.scene))throw Error('Another soundtrack already starts on entry to this Godot scene.')
+  const seen=new Set(others.flatMap(m=>m.rows.map((r:Row)=>r.cue)))
+  for(const row of result.rows){
+   if(!row.cue.trim()||seen.has(row.cue))throw Error('Missing or duplicate event cue · '+row.cue)
+   seen.add(row.cue)
+  }
+ }
+ const data={version:1,target:t.id,sceneId:s.id,name:s.name,format:t.format,scene:t.scene,frame:t.frame,fps:s.fps,...result}
+ const fingerprint=digest(data),unchanged=prev?.fingerprint===fingerprint
+ const revision=unchanged?prev.revision:randomUUID()
+ signal.throwIfAborted()
+ if(!unchanged)atomic(file,{...data,revision,fingerprint,previous:prev?.revision||''})
+ const project={version:1,projectId,destination:t.id,editor:t.type,scenes:packages(box,t).map(m=>({id:m.sceneId,name:m.name,revision:m.revision,route:m.scene,frame:m.frame,format:m.format,cues:m.rows.map((r:Row)=>r.cue)}))}
+ if(JSON.stringify(registry)!==JSON.stringify(project))atomic(index,project)
+ return {count:result.rows.length-result.kept.length,held:result.held,revision,unchanged}
 }
 export function receipt(t:Target,sid:string){
  const box=inbox(t),name=digest(sid)

@@ -8,7 +8,7 @@ import {Audio,run} from './audio'
 import {PictureService,engine} from './picture'
 import {Assistant} from './codex'
 import {adapters,Providers,endpoint} from './providers'
-import {connect,exportAudio,receipt,publish,sources,atomic} from './integration'
+import {connect,exportAudio,receipt,publish,sources,atomic,editorScenes} from './integration'
 import {actor,project,addActor,stamp,id,track,line,colors,type Project,type Target,type Scene} from '../src/model'
 if(process.env.FOLEY_TEST_HOME)app.setPath('userData',path.resolve(process.env.FOLEY_TEST_HOME))
 const base=app.isPackaged?process.resourcesPath:path.resolve(__dirname,'..')
@@ -145,9 +145,9 @@ async function request(op:string,d:any={}):Promise<any>{
   const f=await choose('Choose project.godot or a dialogue catalog',['godot','json','txt'])
   if(!f)return
   if(f.toLowerCase().endsWith('.txt'))return {script:fs.readFileSync(f,'utf8')}
-  const rows=sources(f);remember(f);return {path:f,rows}
+  const rows=sources(f,dir);remember(f);return {path:f,rows}
  }
- case 'refresh':return sources(checked(d))
+ case 'refresh':return sources(checked(d),dir)
  case 'connect':{
   const f=await choose('Connect a saved Blender or Godot project',['blend','godot']);if(!f)return
   const t=connect(f);remember(f);set('link/'+t.id,t);return t
@@ -163,7 +163,8 @@ async function request(op:string,d:any={}):Promise<any>{
  case 'openExtension':shell.showItemInFolder(path.join(ext,'foley_blender.zip'));return
  case 'guide':return shell.openPath(path.join(res,'Getting started.html'))
  case 'status':return receipt(target(d.t),d.sid)
- case 'publish':job=new AbortController();return publish(audio,d.s,d.actors,target(d.t),job.signal)
+ case 'editorScenes':return editorScenes(target(d))
+ case 'publish':job=new AbortController();return publish(audio,d.s,d.actors,target(d.t),job.signal,d.projectId)
  case 'export':{
   const folder=await choose('Choose export folder');if(!folder)return
   job=new AbortController()
@@ -180,7 +181,8 @@ async function request(op:string,d:any={}):Promise<any>{
  case 'restore':{
   const f=await choose('Restore a backup',['foley']);if(!f)return
   const p=JSON.parse(fs.readFileSync(f,'utf8')) as Project
-  p.id=id();p.name+=' · restored'
+  p.syncId||=p.id;p.id=id();p.name+=' · restored'
+  p.targets=[]
   for(const s of p.scenes){s.importPath='';s.targets=[];if(s.picture?.render)s.picture.render.source=''}
   for(const file of filesOf(p)){const dest=audio.file(file);if(!fs.existsSync(dest))fs.copyFileSync(path.join(path.dirname(f),file),dest)}
   saved(p);return p

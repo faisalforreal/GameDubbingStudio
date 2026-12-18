@@ -1,7 +1,7 @@
 import React,{useState,useEffect,useRef} from 'react'
-import {Bot,ArrowUp,Clapperboard,Check,Plus,RefreshCw,FileVideo,Maximize2,SkipBack,SkipForward,Square,Play,Pause,Download,Box,Video,AudioLines} from 'lucide-react'
+import {Bot,ArrowUp,Clapperboard,Check,Plus,RefreshCw,FileVideo,Maximize2,SkipBack,SkipForward,Square,Play,Pause,Download,Box,Video,AudioLines,Settings2,ChevronDown} from 'lucide-react'
 import {app,ask,attempt,change,job,message,navigate,onProgress,open,preview,redraw,seek,stop,url,useStudio,createBatch} from './state'
-import {duration,id,line,track,time,type Picture,type Project} from './model'
+import {duration,id,line,track,time,lengthOf,type Picture,type Project} from './model'
 
 export function PicturePage(){
  const {s,p,playAt,playing}=useStudio()
@@ -37,7 +37,7 @@ export function PicturePage(){
   change(()=>{s.tracks.push(t);s.lines.push(l)})
   app.reference=false;message('Source audio added to the timeline')
  }
- return <><div className="monitor">
+ return <><div data-pane="Picture" className="monitor">
   {pic?<><video key={pic.file} ref={video} src={url(pic.file)} crossOrigin="anonymous" playsInline preload="auto" onClick={()=>preview()} onError={()=>message('Unable to decode picture. Reimport this video.',true)}/>
   <div className="videoBar">
    <button title="Previous frame" onClick={()=>step(-1)}><SkipBack/></button>
@@ -48,7 +48,7 @@ export function PicturePage(){
    <button title="Full screen" onClick={()=>video.current?.parentElement?.requestFullscreen()}><Maximize2/></button>
   </div></>:<div className="screenEmpty"><Clapperboard/><h2>Dub to picture</h2><p>Choose a finished video or render a camera from a saved scene. Press Space to hear your mix in sync.</p><button className="primary" disabled={kind!=='Video'&&!source} onClick={load}>{kind==='Video'?<><FileVideo/>Choose video</>:<><Box/>Render preview</>}</button></div>}
  </div>
- <section className="pictureTools stack">
+ <section data-pane="Picture source" className="pictureTools stack">
  <h2>Picture source</h2>
  <div className="tabs">{(['Video','Blender','Godot'] as const).map(k=><button key={k} className={k===kind?'on':''} onClick={()=>{setSource(k==='Blender'?linked?.path||'':'');setKind(k)}}>{k}</button>)}</div>
  {kind==='Video'?<><p>MP4, MOV, WebM, MKV, AVI or M4V. Original sound is kept separate for comparison.</p>
@@ -70,7 +70,7 @@ export function PicturePage(){
  </section></>
 }
 
-type Chat={entries:{role:string,text:string}[],draft:string,phase:string,stream:string,error:string,busy:boolean,proposal?:{changes:string[],project?:Project,action:string,lineIds:string[],version:number}}
+type Chat={entries:{role:string,text:string,scope?:string}[],draft:string,phase:string,stream:string,error:string,busy:boolean,proposal?:{changes:string[],project?:Project,action:string,lineIds:string[],version:number}}
 type Model={id:string,name:string,default:boolean,effort:string,efforts:string[]}
 const chats=new Map<string,Chat>()
 let running:Chat|undefined
@@ -100,7 +100,27 @@ async function connect(){
  finally{connecting=false;redraw()}
 }
 function clean(e:any){return String(e.message||e).replace(/^Error invoking remote method 'studio': Error: /,'')}
-export function AssistantPage(){
+export function workspaceContext(){
+ const {s,p,page,focus,modal,actorId,l,t,playAt}=app
+ const cast=['Voice library','Characters'].includes(page)
+ const a=cast?(p.actors.find(a=>a.id===actorId)||app.a||p.actors[0]):app.a
+ const mixer=modal==='Track mixer'?s.tracks.find(x=>x.id===actorId):t
+ const script=page==='Script'||page==='Scene desk'&&app.deskTab==='Script'
+ const visible=script?Array.from(document.querySelectorAll('.rows article')).filter(el=>{
+  const r=el.getBoundingClientRect(),parent=el.parentElement!.getBoundingClientRect()
+  return r.height>0&&r.top<parent.bottom&&r.bottom>parent.top
+ }).map(el=>el.id.slice(4)).slice(0,24):undefined
+ return {page,section:modal||focus,scene:s.name,sceneId:s.id,desk:page==='Scene desk'?[app.deskTab,'Picture','Timeline']:undefined,
+  inspector:['Script','Timeline','Scene desk'].includes(page)?app.tab:undefined,
+  line:cast?undefined:l?.id,actor:a&&{id:a.id,name:a.name},track:cast?undefined:mixer&&{id:mixer.id,name:mixer.name},
+  visibleDialogue:visible?.map(id=>{const row=s.lines.find(x=>x.id===id);return {id,text:row?.text,track:row?.track,start:row?.start}}),playhead:playAt,playing:app.playing,
+  atPlayhead:s.lines.filter(x=>x.start<=playAt&&x.start+lengthOf(x)>playAt).map(x=>x.id),
+  picture:s.picture?{type:s.picture.kind,frame:Math.round(playAt*s.picture.fps)+1,fps:s.picture.fps,originalAudio:app.reference}:undefined,
+  output:page==='Publish'?s.targets.map(x=>({type:x.type,format:x.format,playback:x.type==='godot'?x.scene?'on entry':'events':'scene',status:app.receipts[s.id+'/'+x.id]})):undefined,
+  generation:modal==='Generate dialogue'?app.batch:undefined,
+  providers:page==='Settings'?{gemini:app.config.gemini,deepgram:app.config.deepgram,custom:app.config.custom}:undefined}
+}
+export function AssistantPage({compact=false}:{compact?:boolean}){
  const {p,s,l}=useStudio()
  const key=p.id+'/'+s.id
  if(!chats.has(key))chats.set(key,{entries:[],draft:'',phase:'',stream:'',busy:false,error:''})
@@ -109,8 +129,13 @@ export function AssistantPage(){
  const log=useRef<HTMLDivElement>(null)
  const [frame,setFrame]=useState('')
  const [loadingFrame,setLoadingFrame]=useState(false)
+ const [settings,setSettings]=useState(false)
+ const [details,setDetails]=useState(false)
+ const context=workspaceContext()
+ const section=context.page+(context.section!==context.page?' / '+context.section:'')
  useEffect(()=>setFrame(''),[key,s.picture?.file,app.playAt])
  async function attachFrame(){
+  stop()
   setLoadingFrame(true)
   try{setFrame(await ask('picture-frame',{pic:s.picture,at:app.playAt}))}
   catch(e){message(clean(e),true)}
@@ -120,10 +145,10 @@ export function AssistantPage(){
  useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[key,c.entries.length,c.stream,c.proposal,c.error])
  async function submit(){
   if(!c.draft.trim()||!model||running||c.proposal||loadingFrame)return
-  const history=[...c.entries],prompt=c.draft.trim(),version=p.updated
-  c.entries.push({role:'You',text:prompt});c.draft='';c.busy=true;c.phase='Connecting';c.stream='';c.error='';running=c;redraw()
+  const history=c.entries.slice(-8),prompt=c.draft.trim(),version=p.updated,workspace=workspaceContext()
+  c.entries.push({role:'You',text:prompt,scope:section+' · '+time(workspace.playhead)+(frame?' · still attached':'')});c.draft='';c.busy=true;c.phase='Connecting';c.stream='';c.error='';running=c;setDetails(false);redraw()
   try{
-   const r=await ask('codex-ask',{project:p,sceneId:s.id,lineId:l?.id,playAt:app.playAt,mode,model:chosen,effort,history,prompt,frame})
+   const r=await ask('codex-ask',{project:p,sceneId:s.id,lineId:workspace.line,playAt:workspace.playhead,mode,model:chosen,effort,history,prompt,frame,workspace})
    setFrame('')
    c.entries.push({role:'Codex',text:r.text||c.stream||'Review the proposed actions below.'})
    if(r.changes.length||r.action)c.proposal={...r,version}
@@ -142,19 +167,34 @@ export function AssistantPage(){
   c.entries.push({role:'Studio',text:apply?'Accepted. '+(r.project?'Use Undo to revert the changes.':''):'Discarded.'})
   c.proposal=undefined;redraw()
   if(!apply||!r.action)return
-  const views:Record<string,string>={script:'Script',timeline:'Timeline',publish:'Publish',picture:'Picture',characters:'Characters',voices:'Voice library',settings:'Settings'}
+  const views:Record<string,string>={desk:'Scene desk',script:'Script',timeline:'Timeline',publish:'Publish',picture:'Picture',characters:'Characters',voices:'Voice library',settings:'Settings'}
   if(views[r.action])navigate(views[r.action])
   if(r.action==='import'){navigate('Script');open('Import dialogue')}
   if(r.action==='generate'){navigate('Script');createBatch();if(r.lineIds.length){app.batch=r.lineIds;redraw()}}
   if(r.action==='preview'){navigate(app.s.picture?'Picture':'Timeline');setTimeout(()=>preview(),100)}
  }
- return <section className="assistantPage">
+ return <section className={'assistantPage'+(compact?' mini':'')+(settings?' configure':'')}>
  <div className="conversation">
- <div className="chatTitle"><Bot/><h2>Codex</h2><span className="space"/><button className="flat" disabled={c.busy} onClick={()=>{chats.delete(key);redraw()}}><Plus/>New chat</button></div>
+ <div className="chatTitle">{compact?<button className="flat modelButton" onClick={()=>setSettings(!settings)}><Settings2/>{settings?'Back to chat':connecting?'Connecting…':model?.name||'Connection settings'}{model&&!settings?' · '+effort:''}</button>:<><Bot/><h2>Codex</h2></>}<span className="space"/><button className="flat" disabled={c.busy} onClick={()=>{setFrame('');chats.delete(key);redraw()}}><Plus/>New chat</button></div>
+ <div className="scope">
+ <button onClick={()=>setDetails(!details)} aria-expanded={details}><strong>{section}</strong><span>{s.name}</span><ChevronDown/></button>
+ <div className="subject">{time(app.playAt)} · {context.actor?.name||context.track?.name||'Scene'}{context.line&&l?' · '+l.text:''}</div>
+ {details&&<div className="scopeInfo">
+ <p><b>Sent with your next message</b></p>
+ <p>{p.name} · {s.lines.length} clips · {p.actors.length} characters · {s.tracks.length} tracks</p>
+ {context.line&&l&&<p>Selected · {l.text}</p>}
+ {context.picture&&<p>{context.picture.type} · Frame {context.picture.frame} · {frame?'Still attached':'Timing only'}</p>}
+ {context.track&&<p>Track · {context.track.name} {context.inspector?' / '+context.inspector:''}</p>}
+ {context.output?.map((out,i)=><p key={i}>{out.type} · {out.playback} · {out.format} · {out.status||'Linked'}</p>)}
+ <p>Codex gets the focused workspace, recent chat, scene list, cast, selected clip, visible dialogue, first 50 lines and mix settings. It can inspect more lines and scenes. No screen capture, keys or recordings.</p>
+ </div>}
+ {compact&&s.picture&&<button className="attach" disabled={loadingFrame||!!running} onClick={()=>frame?setFrame(''):attachFrame()}>{frame?<><img src={frame} alt="Attached"/>Remove attached frame</>:loadingFrame?'Reading…':'Attach playhead frame'}</button>}
+ </div>
+ {compact&&connectionError&&<p className="bad">{connectionError}</p>}
  <div className="chatLog" ref={log}>
  {!c.entries.length&&<div className="welcome"><div className="spark"><Bot/></div><h1>Work on this scene</h1><p>Ask about the script, timing or mix in {s.name}.</p>
  {['Find timing overruns and suggest fixes.','Make the selected line more conversational.','Lower the music by 3 dB and prepare a preview.'].map(x=><button key={x} className="suggestion" onClick={()=>{c.draft=x;redraw()}}>{x}<ArrowUp/></button>)}</div>}
- {c.entries.map((e,i)=><div key={i} className={'entry '+e.role}><b>{e.role}</b><div>{e.text}</div></div>)}
+ {c.entries.map((e,i)=><div key={i} className={'entry '+e.role}><b>{e.role}{e.scope?' · '+e.scope:''}</b><div>{e.text}</div></div>)}
  {c.busy&&<div className="entry Codex"><b>Codex · {c.phase}…</b><div>{c.stream}</div></div>}
  {c.error&&<p className="bad">{c.error}</p>}
  {c.proposal&&<div className="proposal stack"><h3>Review changes</h3>{c.proposal.changes.map((v,i)=><p key={i}>{v}</p>)}{c.proposal.action&&<p>Next action · {c.proposal.action}</p>}
@@ -173,7 +213,7 @@ export function AssistantPage(){
  <hr/><small>SCENE CONTEXT</small><h3>{s.name}</h3>
  <p>{s.lines.length} clips · {p.actors.length} characters<br/>{s.tracks.length} tracks · {time(app.playAt)} playhead</p>
  {l&&<p>Selected · {l.text.slice(0,140)}</p>}
- {s.picture&&<>{frame&&<img alt="Frame attached for the next message" src={frame}/>}<button className="secondary" disabled={loadingFrame||!!running} onClick={()=>frame?setFrame(''):attachFrame()}>{frame?'Remove attached frame':loadingFrame?'Reading frame…':'Attach playhead frame'}</button></>}
+ {!compact&&s.picture&&<>{frame&&<img alt="Frame attached for the next message" src={frame}/>}<button className="secondary" disabled={loadingFrame||!!running} onClick={()=>frame?setFrame(''):attachFrame()}>{frame?'Remove attached frame':loadingFrame?'Reading frame…':'Attach playhead frame'}</button></>}
  <p>Send shares recent chat, project structure, cast, dialogue, picture details and mix settings with Codex. It can inspect other scenes in this project. Only explicitly attached frames are sent. Keys, paths and recordings are excluded.</p>
  <p>Chats stay in this session. Generation and publishing require your review.</p>
  </div></section>

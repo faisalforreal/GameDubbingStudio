@@ -9,6 +9,8 @@ import {navigate} from './state'
 import {Clapperboard,Bot,ArrowLeft} from 'lucide-react'
 import './style.css'
 import './workspace.css'
+import {SceneDesk,ChatWidget,widget} from './desk'
+import './desk.css'
 
 function Wave({l,n=120}:{l:Line,n?:number}){
  const t=selected(l)
@@ -28,8 +30,8 @@ function Side(){
  <div className="brand"><div className="mark">{[9,20,31,22,12].map(v=><i key={v} style={{height:v}}/>)}</div>Foley <span>Studio</span></div>
  <button className="project" onClick={()=>open('Projects')}><span className="tile"><FolderClosed size={17}/></span><div><small>PROJECT</small><strong>{p.name}</strong></div><ChevronsUpDown/></button>
  <nav aria-label="Workspace">
- {([['Script',FileText],['Timeline',ListMusic],['Picture',Clapperboard],['Characters',Users],['Voice library',Mic2],['Publish',Send],['Assistant',Bot]] as const).map(([page,Icon])=>
- <button key={page} aria-current={app.page===page?'page':undefined} onClick={()=>navigate(page)}><Icon/>{page}{page==='Characters'?<b>{p.actors.length}</b>:page==='Publish'?<b>{s.targets.length}</b>:null}</button>)}
+ {([['Scene desk',Layers3],['Script',FileText],['Timeline',ListMusic],['Picture',Clapperboard],['Characters',Users],['Voice library',Mic2],['Publish',Send],['Assistant',Bot]] as const).map(([page,Icon])=>
+ <button key={page} title={page} aria-label={page+(page==='Characters'?' '+p.actors.length:page==='Publish'?' '+s.targets.length:'')} aria-current={app.page===page?'page':undefined} onClick={()=>navigate(page)}><Icon/>{page}{page==='Characters'?<b>{p.actors.length}</b>:page==='Publish'?<b>{s.targets.length}</b>:null}</button>)}
  </nav>
  <div className="sceneHeading"><small>SCENES</small><button className="icon" title="New scene" onClick={()=>open('New scene')}><Plus/></button></div>
  <div className="scenes">{p.scenes.map((x,i)=><button key={x.id} title={x.name} className={x===s?'active':''} onClick={()=>switchScene(x)}><span>{String(i+1).padStart(2,'0')}</span><strong>{x.name}</strong></button>)}</div>
@@ -43,16 +45,17 @@ function Header(){
  <span className="space"/>
  <span className="saved"><CloudCheck/>{app.dirty||app.saving?'Saving…':'Saved locally'}</span>
  <button className="icon" title="Undo" onClick={()=>history()}><Undo2/></button><button className="icon" title="Redo" onClick={()=>history(false)}><Redo2/></button>
- {app.page!=='Assistant'&&<button className="secondary" onClick={()=>navigate('Assistant')}><Bot/>Ask Codex</button>}
+ {app.page!=='Assistant'&&<button className="secondary" onClick={()=>widget(app.chat==='off'?'float':'off')}><Bot/>{app.chat==='off'?'Ask Codex':'Hide chat'}</button>}
  </header>
 }
-function Script(){
+export function Script(){
  const {s,p}=app
  const [query,setQuery]=useState('')
  const clips=s.lines.filter(l=>p.actors.some(a=>a.id===l.track))
  const shown=clips.filter(l=>(l.text+' '+p.actors.find(a=>a.id===l.track)?.name).toLowerCase().includes(query.toLowerCase()))
+ useEffect(()=>{app.filter=query;return ()=>{app.filter=''}},[query])
  const ready=clips.filter(l=>status(s,p.actors,l)==='Ready').length
- return <main>
+ return <main data-pane="Script">
  <div className="titlebar">
  <div className="title"><h1 title={s.name}>{s.name}</h1><span>{clips.length} lines</span><em/> <span>{ready} ready</span></div>
  <span className="space"/><button className="icon" title="Scene settings" onClick={()=>open('Scene settings')}><MoreHorizontal/></button>
@@ -128,9 +131,9 @@ function Clip({l,t}:{l:Line,t:Track}){
  <button className="secondary" onClick={()=>open('Line options')}><MoreHorizontal/>Clip options</button>
  </>
 }
-function Inspector(){
+export function Inspector(){
  const {l,a,t,tab}=app
- return <section className="inspect">
+ return <section className="inspect" data-pane="Inspector">
  <div className="insTitle"><SlidersHorizontal/>Inspector<span className="space"/>{l&&<span className="time">{time(l.start)}</span>}</div>
  {!l||!t?<div className="empty">Select a line or an audio clip.</div>:<>
  <div className="tabs">{(a?['Voice','Clip','Takes']:['Clip','Takes']).map(x=><button key={x} className={tab===x?'on':''} onClick={()=>{app.tab=x;redraw()}}>{x}{x==='Takes'&&<span>{l.takes.length}</span>}</button>)}</div>
@@ -162,7 +165,7 @@ function Inspector(){
  </>}
  </section>
 }
-function Timeline(){
+export function Timeline(){
  const {s}=app
  const [width,setWidth]=useState(850)
  const root=useRef<HTMLDivElement>(null)
@@ -175,6 +178,10 @@ function Timeline(){
  useEffect(()=>{const r=new ResizeObserver(()=>setWidth(root.current?.clientWidth||850));r.observe(root.current!);return ()=>r.disconnect()},[])
  function drag(e:React.PointerEvent,l:Line){
   e.stopPropagation();pick(l)
+  if(app.page==='Scene desk'){
+   app.focus='Timeline';app.tab='Clip';seek(l.start)
+   document.getElementById('row-'+l.id)?.scrollIntoView({block:'nearest'})
+  }
   const start=l.start,x=e.clientX
   let moved=false
   setSpan(span)
@@ -193,7 +200,7 @@ function Timeline(){
  }
  const n=Math.floor((w-34)/scale/tick)+1
  const chosen=app.l
- return <section className="timeline">
+ return <section className="timeline" data-pane="Timeline">
  <div className="toolbar"><div className="tlTitle"><ListMusic/>Timeline</div>
  <button title="Return to start" className="icon" onClick={()=>stop(true)}><SkipBack fill="currentColor" size={15}/></button>
  <button className="transport" title="Play or pause scene (Space)" onClick={()=>preview()}>{app.playing&&!app.playingId?<Pause fill="currentColor" size={15}/>:<Play fill="currentColor" size={15}/>}</button>
@@ -214,7 +221,7 @@ function Timeline(){
  const content=list.map(l=>{
   let lane=ends.findIndex(u=>u<=l.start+.001);if(lane<0)lane=ends.length;ends[lane]=l.start+lengthOf(l)
   const size=lengthOf(l)*scale
-  return <div key={l.id} role="button" tabIndex={0} title={l.text+' · '+time(l.start)+' · Drag to move'} onKeyDown={e=>{if(e.key==='Enter')pick(l)}} className={'clip '+(l===chosen?'focused ':'')+(!selected(l)?'missing':'')} style={{color:t.color,borderColor:t.color,background:t.color+'30',left:l.start*scale,width:Math.max(3,size-1),top:lane*52+3}} onPointerDown={e=>drag(e,l)} onDoubleClick={()=>{app.tab='Clip';redraw()}}>
+  return <div key={l.id} role="button" tabIndex={0} title={l.text+' · '+time(l.start)+' · Drag to move'} onKeyDown={e=>{if(e.key==='Enter')pick(l)}} className={'clip '+(l===chosen?'focused ':'')+(!selected(l)?'missing':'')} style={{color:t.color,borderColor:t.color,background:t.color+'30',left:l.start*scale,width:Math.max(3,size-1),top:lane*52+3}} onPointerDown={e=>drag(e,l)} onDoubleClick={()=>{app.tab='Clip';if(app.page==='Scene desk'){app.deskTab='Inspector';app.focus='Inspector'}redraw()}}>
   <b>{l.text||'Untitled'}</b><Wave l={l} n={Math.max(1,Math.min(1300,Math.floor(size/2.5)))}/></div>
  })
  return <div key={t.id} className={'lane '+(t.mute?'mute':'')} style={{height:Math.max(1,ends.length)*52}}>
@@ -233,9 +240,9 @@ function Studio(){
   const keys=(e:KeyboardEvent)=>{
    if(['TEXTAREA','INPUT','SELECT'].includes((e.target as HTMLElement).tagName))return
    if(app.busy)return
-   if(e.key==='Escape'){stop();open('');return}
+   if(e.key==='Escape'){if(app.chat!=='off')widget('off');else{stop();open('')}return}
    if(app.modal)return
-   if(e.code==='Space'&&['Script','Timeline','Picture'].includes(app.page)){e.preventDefault();preview()}
+   if(e.code==='Space'&&['Script','Timeline','Picture','Scene desk'].includes(app.page)){e.preventDefault();preview()}
    if(e.ctrlKey&&e.key==='z'){e.preventDefault();history(!e.shiftKey)}
    if(e.ctrlKey&&e.key==='y'){e.preventDefault();history(false)}
   }
@@ -243,8 +250,14 @@ function Studio(){
   return ()=>window.removeEventListener('keydown',keys)
  },[])
  if(!app.ready)return <div className="splash"><AudioLines/>{app.notice||'Opening Foley Studio…'}</div>
- return <><div inert={!!app.busy} className={'studio view-'+app.page.split(' ')[0]}><Side/><Header/>
- {app.modal?<WorkspacePanel key={app.modal}/>:app.page==='Script'?<><Script key={app.s.id}/><Inspector/></>:app.page==='Timeline'?<><Timeline/><Inspector/></>:app.page==='Picture'?<><PicturePage key={app.s.id}/><Timeline/></>:app.page==='Assistant'?<AssistantPage key={app.p.id+app.s.id}/>:<WorkspacePanel key={app.page+app.s.id}/>}
+ function focus(node:EventTarget){
+  const name=(node as HTMLElement).closest('[data-pane]')?.getAttribute('data-pane')
+  if(name&&app.focus!==name){app.focus=name;redraw()}
+ }
+ return <><div inert={!!app.busy} className={'shell '+app.chat}><div onPointerDownCapture={e=>focus(e.target)} onFocusCapture={e=>focus(e.target)} className={'studio view-'+app.page.split(' ')[0]}><Side/><Header/>
+ {app.modal?<WorkspacePanel key={app.modal}/>:app.page==='Scene desk'?<SceneDesk key={app.s.id}/>:app.page==='Script'?<><Script key={app.s.id}/><Inspector/></>:app.page==='Timeline'?<><Timeline/><Inspector/></>:app.page==='Picture'?<><PicturePage key={app.s.id}/><Timeline/></>:app.page==='Assistant'?<AssistantPage key={app.p.id+app.s.id}/>:<WorkspacePanel key={app.page+app.s.id}/>}
+ </div>
+ {app.page!=='Assistant'&&<ChatWidget/>}
  </div>
  {app.busy&&<div className="blocking"><div><LoaderCircle className="spin"/>{app.busy}<button onClick={cancelJob}>Stop</button></div></div>}
  {app.notice&&<div className={'toast '+(app.error?'error':'')} role="status">{app.error?<AlertCircle/>:<CircleCheck/>}<span>{app.notice}</span><button onClick={()=>{app.notice='';redraw()}}><X/></button></div>}

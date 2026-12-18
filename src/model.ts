@@ -25,15 +25,31 @@ export function line(track:string,text:string,start=0,cue:string=id()){
 export type Line=ReturnType<typeof line>
 export type Target={id:string,path:string,type:'godot'|'blender',label:string,format:'clips'|'tracks'|'mix',scene:string,fps:number,frame:number}
 export type Picture={file:string,seconds:number,fps:number,name:string,kind:'Video'|'Blender'|'Godot',reference?:Media,render?:{source:string,scene:string,final:boolean,start:number,end:number}}
-export function scene(name:string){return {id:id(),name,tracks:[] as Track[],lines:[] as Line[],targets:[] as Target[],importPath:'',format:'clips' as Target['format'],fps:24,picture:undefined as Picture|undefined}}
+export function scene(name:string){return {id:id(),name,tracks:[] as Track[],lines:[] as Line[],targets:[] as Target[],excluded:[] as string[],importPath:'',format:'clips' as Target['format'],fps:24,picture:undefined as Picture|undefined}}
 export type Scene=ReturnType<typeof scene>
-export function project(name:string){return {id:id(),name,actors:[] as Actor[],scenes:[scene('Scene 01')],updated:Date.now()}}
+export function project(name:string){return {id:id(),syncId:'',name,targets:[] as Target[],actors:[] as Actor[],scenes:[scene('Scene 01')],updated:Date.now()}}
 export type Project=ReturnType<typeof project>
+export function inheritTargets(p:Project){
+ p.syncId||=p.id
+ p.targets??=[]
+ for(const s of p.scenes){
+  s.excluded??=[]
+  for(const t of p.targets)if(!s.excluded.includes(t.id)&&!s.targets.some(x=>x.id===t.id))
+   s.targets.push({...t,scene:t.type==='blender'?s.name:'',format:s.format,fps:s.fps})
+ }
+}
+export function publishKey(s:Scene,t:Target){
+ return JSON.stringify([s.id,s.name,t.id,t.format,t.scene,t.frame,s.fps,s.picture?.seconds,s.tracks,s.lines.map(l=>[l.id,l.cue,l.track,l.text,l.active,l.start,l.slot,l.edit,l.channel,l.removed,l.allowOver,l.error])])
+}
 export type Source={id:string,name:string,role:string,text:string,cue:string,start?:number,slot?:number}
 export function selected(l:Line){return l.takes.find(t=>t.id===l.active)}
 export const round=(s:number)=>Math.round(s*48000)/48000
 export function lengthOf(l:Line){const t=selected(l);return t?round(Math.max(.01,t.seconds-l.edit.trim-l.edit.tail)/l.edit.speed):l.slot||Math.max(1,l.text.length/14)}
 export function duration(s:Scene){return Math.max(s.picture?.seconds||0,...s.lines.map(l=>l.start+lengthOf(l)))}
+export function nextSpeech(s:Scene,playhead:number,gap:number){
+ const speech=s.lines.filter(l=>!l.removed&&s.tracks.some(t=>t.id===l.track&&t.kind==='voice'))
+ return speech.length?Math.max(...speech.map(l=>l.start+lengthOf(l)))+gap:Math.max(0,playhead)
+}
 export function spoken(a:Actor,l:Line){
  let text=l.text
  for(const row of a.pronunciation.split('\n')){
@@ -57,11 +73,15 @@ export function status(s:Scene,actors:Actor[],l:Line){
 export function addActor(s:Scene,a:Actor){if(!s.tracks.some(t=>t.id===a.id))s.tracks.push(track(a.name,'voice',a.colour,a.id))}
 export function mergeSources(p:Project,s:Scene,rows:Source[]){
  const seen=new Set<string>()
+ for(const r of rows){
+  if(typeof r?.cue!=='string'||!r.cue.trim()||typeof r.text!=='string'||typeof r.name!=='string'||!r.name.trim()||seen.has(r.cue))throw Error('Each imported line needs a unique cue, a name and text.')
+  if(r.id!==undefined&&typeof r.id!=='string')throw Error('Character IDs must be strings.')
+  if([r.start,r.slot].some(n=>n!==undefined&&(!Number.isFinite(n)||n<0)))throw Error('Timing must be a non-negative number of seconds.')
+  seen.add(r.cue)
+ }
  let pos=0
  for(const r of rows){
-  if(!r.cue||typeof r.text!=='string'||!r.name||seen.has(r.cue))throw Error('Each imported line needs unique cue, name and text fields.')
-  seen.add(r.cue)
-  let a=p.actors.find(a=>a.id===r.id||a.name.toLowerCase()===r.name.toLowerCase())
+  let a=p.actors.find(a=>r.id?a.id===r.id:a.name.toLowerCase()===r.name.toLowerCase())
   if(!a){a=actor(r.name,p.actors.length,r.id||id());a.role=r.role||'';p.actors.push(a)}
   addActor(s,a)
   let l=s.lines.find(x=>x.cue===r.cue)

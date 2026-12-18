@@ -2,6 +2,8 @@ import React,{useState,useEffect,useRef} from 'react'
 import {app,useStudio,redraw,ask,attempt,job,change,stop,open,message,save,pick,seek,newProject,load,createLine,insertScript,importProject,switchScene,importMedia,preview,checkTargets,send,generate,renameActor,url} from './state'
 import {id,scene,line,selected,stamp,direction,spoken,lengthOf,addActor,actor,status,time,colors,track,providers,defaults,edits,type Provider,type Actor,type Track,type Target,type Line,type Scene} from './model'
 import {Avatar,Range} from './main'
+import {publishKey} from './model'
+import {publishProject} from './state'
 import {Plus,X,Play,ArrowRight,AudioLines,Download,Trash2,Check,ImagePlus,FolderOpen,Plug,Mic,FileText,Upload,RefreshCw,FolderPlus,Copy,Sparkles,Pause,ShieldCheck,FolderInput,Settings2,Cable,AudioWaveform} from 'lucide-react'
 
 function captureToWav(samples:Float32Array){
@@ -150,6 +152,16 @@ function Batch(){
  </div>
 }
 const formats=[['clips','Individual clips'],['tracks','Aligned tracks'],['mix','Stereo mix']]
+function Route({t}:{t:Target}){
+ const [files,F]=useState<string[]>([])
+ const scan=()=>attempt(async()=>F(await ask('editorScenes',t)))
+ useEffect(()=>{if(t.type==='godot')void scan()},[t.id])
+ if(t.type==='blender')return <label>Blender scene name<input placeholder="Exact saved name" value={t.scene} onChange={e=>change(()=>t.scene=e.target.value,'scene')}/></label>
+ return <label>Playback in Godot<div className="group"><select value={t.scene} onChange={e=>change(()=>t.scene=e.target.value)}>
+ <option value="">Events only</option>
+ {t.scene&&!files.includes(t.scene)&&<option value={t.scene}>Missing · {t.scene}</option>}
+ {files.map(f=><option key={f} value={f}>On entry · {f.slice(6)}</option>)}</select><button className="icon" title="Refresh game scenes" onClick={scan}><RefreshCw/></button></div></label>
+}
 function Publish(){
  const {s,p}=app
  const waiting=s.lines.filter(l=>status(s,p.actors,l)!=='Ready')
@@ -157,22 +169,33 @@ function Publish(){
  function add(){attempt(async()=>{
   const t=await ask('connect');if(!t)return
   if(s.targets.some(x=>x.id===t.id))return message('This project is already connected.')
-  if(t.type==='godot')t.format=s.format
-  change(()=>s.targets.push(t));checkTargets()
+  change(()=>{s.excluded=s.excluded.filter(x=>x!==t.id);if(!p.targets.some(x=>x.id===t.id))p.targets.push(t)});checkTargets()
  })}
  return <div className="stack">
  <div className="split"><h3>{s.name}</h3><span>{s.lines.length-waiting.length} ready · {waiting.length} held</span></div>
  {waiting.length>0&&<details><summary>Review held lines</summary>{waiting.map(l=><button key={l.id} className="item" onClick={()=>{pick(l);open(app.a?'Script':'Timeline')}}>{status(s,p.actors,l)} · {l.text.slice(0,50)}</button>)}<p>A combined file containing a held line will wait.</p></details>}
  <div className="pair"><label>WAV export<select value={s.format} onChange={e=>change(()=>s.format=e.target.value as any)}>{formatOptions}</select></label><button className="secondary" onClick={()=>send()}><Download/>Export folder</button></div>
  <hr/><div className="split"><h3>Connected editors</h3><button className="tint" onClick={add}><Plug/>Link project</button></div>
- <p>Choose project.godot or a saved .blend. This creates a local .foley inbox. Open editors receive ready changes automatically once the extension is enabled.</p>
+ <p>Link once for this project. Existing and new scenes inherit the connection. Each scene has its own output and playback destination. Publishing sends ready audio to the editor’s local inbox.</p>
+ {p.targets.filter(t=>s.excluded.includes(t.id)).map(t=><button key={t.id} className="secondary" onClick={()=>change(()=>s.excluded=s.excluded.filter(id=>id!==t.id))}>Include this scene in {t.label}</button>)}
  {s.targets.map(t=><div key={t.id} className="target stack">
- <div className="split"><strong>{t.label}</strong><span className="badge">{app.receipts[t.id]||'Linked'}</span></div>
+ <div className="split"><strong>{t.label}</strong><span className="badge">{app.published[s.id+'/'+t.id]&&app.published[s.id+'/'+t.id]!==publishKey(s,t)?'Edited':app.receipts[s.id+'/'+t.id]||'Linked'}</span></div>
  <p>{t.path}</p>
  <div className="pair"><label>Output<select value={t.format} onChange={e=>change(()=>t.format=e.target.value as Target['format'])}>{formatOptions}</select></label>
- {t.type==='blender'?<label>Scene name<input placeholder="Active scene" value={t.scene} onChange={e=>change(()=>t.scene=e.target.value,'scene')}/></label>:<button className="secondary" onClick={()=>attempt(async()=>{await ask('install',t);message('Installed. Enable Foley Studio in Project Settings → Plugins.')})}>Install Godot plugin</button>}</div>
+ <Route t={t}/></div>
+ {t.type==='godot'&&<><p>{t.scene?'The installed runtime plays this soundtrack when Godot enters the selected scene.':'Use the Foley Studio panel in Godot to attach cues to buttons, areas or other game events. Events only publishes an audio bank without autoplay.'}</p><button className="secondary" onClick={()=>attempt(async()=>{await ask('install',t);message('Installed. Enable Foley Studio in Project Settings → Plugins.')})}>Install Godot plugin</button></>}
  {t.type==='blender'&&<div className="pair"><label>Start frame<input type="number" value={t.frame} onChange={e=>change(()=>t.frame=Math.round(+e.target.value),'frame')}/></label><button className="secondary" onClick={()=>ask('openExtension')}>Show add-on ZIP</button></div>}
- <div className="split"><button onClick={()=>change(()=>s.targets=s.targets.filter(x=>x.id!==t.id))}>Unlink</button><button className="primary" onClick={()=>send(t)}><Upload/>Publish to {t.type==='blender'?'Blender':'Godot'}</button></div>
+ <div className="split"><button onClick={()=>change(()=>{s.targets=s.targets.filter(x=>x.id!==t.id);s.excluded.push(t.id)})}>Exclude this scene</button><button className="primary" onClick={()=>send(t)}><Upload/>Publish to {t.type==='blender'?'Blender':'Godot'}</button></div>
+ {!p.targets.some(x=>x.id===t.id)?<button className="tint" onClick={()=>change(()=>p.targets.push({...t,scene:'',frame:1}))}>Use this connection across the project</button>:<>
+ <hr/><div className="split"><h3>Project routing</h3><button className="secondary" onClick={()=>publishProject(t)}>Publish all ready scenes</button></div>
+ {p.scenes.map(sc=>{
+  const target=sc.targets.find(x=>x.id===t.id),key=sc.id+'/'+t.id
+  const edited=target&&app.published[key]&&app.published[key]!==publishKey(sc,target)
+  return <button key={sc.id} className="routeRow" onClick={()=>switchScene(sc)}><strong>{sc.name}</strong><span>{target?(target.scene||(t.type==='godot'?'Events only':'Set scene name')):'Excluded'}</span><span>{target?(edited?'Edited':app.outcomes[key]||app.receipts[key]||'Linked'):''}</span></button>
+ })}
+ <p>Updates use scene and cue IDs. Excluding, unlinking or removing a Studio scene leaves previously published audio in the editor.</p>
+ <button className="flat" onClick={()=>change(()=>{p.targets=p.targets.filter(x=>x.id!==t.id);for(const sc of p.scenes){sc.targets=sc.targets.filter(x=>x.id!==t.id);sc.excluded=sc.excluded.filter(x=>x!==t.id)}})}>Unlink project</button>
+ </>}
  </div>)}
  <button className="secondary" onClick={()=>ask('guide')}><FileText/>Extension setup and event mapping</button>
  </div>

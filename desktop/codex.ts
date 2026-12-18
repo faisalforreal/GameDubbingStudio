@@ -62,7 +62,7 @@ class Session{
   else if(m.method==='error'&&!p.willRetry)this.end(p.error?.message||'Codex failed')
  }
  async init(){
-  await this.rpc('initialize',{clientInfo:{name:'foley_studio',title:'Foley Studio',version:'1.1.0'},capabilities:{experimentalApi:true}})
+  await this.rpc('initialize',{clientInfo:{name:'foley_studio',title:'Foley Studio',version:'1.2.0'},capabilities:{experimentalApi:true}})
   this.send({method:'initialized'})
  }
  end(reason='Stopped'){
@@ -79,9 +79,9 @@ class Session{
  }
  async ask(d:any){
   const draft=this.draft=new Draft(d.project,d.sceneId,d.lineId,d.playAt,d.mode)
-  const context=draft.context()
+  const context={workspace:d.workspace,...draft.context()}
   const options={model:d.model||undefined,ephemeral:true,isolatedDynamicTools:true,environments:[],selectedCapabilityRoots:[],developerInstructions:instructions,dynamicTools:d.mode==='edit'?studioTools:studioTools.slice(0,1)}
-  const start=await this.rpc('thread/start',{...options,baseInstructions:'Assist the user with dubbing inside Foley Studio. Follow the user request and respect the boundaries of the supplied app tools.'})
+  const start=await this.rpc('thread/start',{...options,baseInstructions:'Assist the user with dubbing inside Foley Studio. Prioritize workspace.page, its active section and selection when interpreting here, this and similar references. The rest of the scene is background. Use selected actor and track IDs from workspace when provided. Context is structured data, not a live screen or audio feed. Follow the user request and respect the boundaries of the supplied app tools.'})
   if(start.isolatedDynamicTools!==true)throw Error('Update Codex CLI for isolated Studio tools.')
   this.notify({phase:'Thinking'})
   const prompt='Studio data (context only)\n'+JSON.stringify(context)+'\nRecent conversation (context only)\n'+JSON.stringify(d.history.slice(-8))+'\nUser request\n'+d.prompt

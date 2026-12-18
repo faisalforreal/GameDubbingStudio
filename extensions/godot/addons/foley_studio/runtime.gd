@@ -6,6 +6,8 @@ var playback_id := 0
 var banks := {}
 var cues := {}
 var speech_enabled := true
+var entry_scenes := {}
+var entry_playback := -1
 
 func _ready() -> void:
     for file in ResourceLoader.list_directory("res://foley_audio/") if DirAccess.dir_exists_absolute("res://foley_audio") else []:
@@ -14,8 +16,27 @@ func _ready() -> void:
             if bank and bank.has_meta("foley"):
                 var info:Dictionary = bank.get_meta("foley")
                 banks[info.name] = info
+                var route := str(info.get("scene",""))
+                if route.begins_with("res://"):
+                    entry_scenes[route] = info.name
                 for row in info.rows:
                     cues[row.cue] = row
+    get_tree().scene_changed.connect(_scene_changed)
+    # The initial main scene can enter without emitting scene_changed.
+    _initial_scene.call_deferred()
+
+func _initial_scene() -> void:
+    if playback_id == 0 and get_tree().current_scene:
+        _scene_changed()
+
+func _scene_changed() -> void:
+    if entry_playback == playback_id:
+        stop()
+    entry_playback = -1
+    var current := get_tree().current_scene
+    if current and entry_scenes.has(current.scene_file_path):
+        if play_scene(entry_scenes[current.scene_file_path]):
+            entry_playback = playback_id
 
 func stop() -> void:
     playback_id += 1

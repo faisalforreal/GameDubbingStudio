@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from 'react'
+import {inheritTargets,publishKey,nextSpeech} from './model'
 import {actor,addActor,id,line,project,scene,selected,stamp,track,colors,status,lengthOf,duration,parseScript,mergeSources,time,voices,defaults,providers,edits,round,type Project,type Actor,type Scene,type Track,type Target,type Line,type Media,type Provider} from './model'
 declare global{interface Window{studio:{request:(op:string,d?:any)=>Promise<any>,saveOnExit:(p:Project)=>boolean,onProgress:(fn:(data:any)=>void)=>void}}}
 export const ask=(op:string,d?:any)=>window.studio.request(op,d)
@@ -9,7 +10,7 @@ function listen(cb:()=>void){callbacks.add(cb);return ()=>{callbacks.delete(cb)}
 export const redraw=()=>{serial++;callbacks.forEach(cb=>cb())}
 export function useStudio(){useSyncExternalStore(listen,()=>serial);return app}
 export const app={
- page:'Script',reference:false,
+ page:'Script',reference:false,chat:'off',focus:'Script',deskTab:'Script',filter:'',outcomes:{} as Record<string,string>,published:{} as Record<string,string>,
  p:project('Loading'),sceneId:'',lineId:'',actorId:'',modal:'',tab:'Voice',panel:'script',source:'',notice:'',error:false,busy:'',ready:false,saving:false,cancel:false,
  playAt:0,playing:false,zoom:1,playingId:'',dirty:false,
  config:{projects:{} as Record<string,string>,prices:{gemini:0,deepgram:0,windows:0,custom:0},library:[] as any[],gemini:false,deepgram:false,custom:false,endpoint:''},
@@ -32,10 +33,12 @@ export async function job(label:string,fn:()=>Promise<any>){
  try{await fn()}catch(e:any){message(app.cancel?'Stopped':e.message,true)}finally{app.busy='';redraw()}
 }
 export function cancelJob(){app.cancel=true;void ask('cancel')}
-export const pages=['Script','Timeline','Picture','Characters','Voice library','Publish','Assistant','Settings','Projects']
+export const pages=['Scene desk','Script','Timeline','Picture','Characters','Voice library','Publish','Assistant','Settings','Projects']
 export function navigate(page:string){
  if(app.page!==page)stop()
  app.page=page;app.modal=''
+ app.focus=page==='Scene desk'?app.deskTab:page
+ if(page==='Assistant')app.chat='off'
  if(page==='Timeline')app.tab='Clip'
  if(page==='Script'){if(!app.a)app.lineId=app.s.lines.find(l=>app.p.actors.some(a=>a.id===l.track))?.id||'';app.tab='Voice'}
  redraw()
@@ -58,7 +61,7 @@ export function change(fn:()=>void,group=''){
  if(!group||group!==lastLabel||now-lastChange>650){undo.push(structuredClone(app.p));if(undo.length>35)undo.shift()}
  redo.length=0
  lastChange=now;lastLabel=group
- fn()
+ fn();inheritTargets(app.p)
  mark()
 }
 export function history(back=true){
@@ -69,10 +72,11 @@ export function history(back=true){
 }
 export function switchScene(s:Scene){
  stop();app.sceneId=s.id;app.lineId=s.lines[0]?.id||'';app.tab=app.page==='Timeline'?'Clip':'Voice';app.playAt=0;app.zoom=1;app.reference=false
- if(!['Script','Picture','Timeline','Publish','Assistant'].includes(app.page))app.page='Script'
+ if(!['Script','Picture','Timeline','Publish','Assistant','Scene desk'].includes(app.page))app.page='Script'
+ app.focus=app.page==='Scene desk'?app.deskTab:app.page
  open('');checkTargets()
 }
-export function pick(l:Line){app.lineId=l.id;if(!app.a||app.page==='Timeline')app.tab='Clip';else if(app.tab==='Clip')app.tab='Voice';redraw()}
+export function pick(l:Line){app.lineId=l.id;if(!app.a||app.page==='Timeline')app.tab='Clip';else if(app.tab==='Clip')app.tab='Voice';if(app.page==='Scene desk'&&app.focus==='Script'&&!app.playing)seek(l.start);redraw()}
 export function seek(n:number){
  const screen=document.querySelector('video')
  app.playAt=Math.max(0,Math.min(n,screen&&app.s.picture?app.s.picture.seconds:Math.max(12,duration(app.s))))
@@ -81,7 +85,7 @@ export function seek(n:number){
  redraw()
 }
 export async function load(p:Project){
- undo.length=redo.length=0;app.p=p;app.config=await ask('config');app.ready=true;app.dirty=false;switchScene(p.scenes[0]);redraw()
+ undo.length=redo.length=0;inheritTargets(p);app.p=p;app.config=await ask('config');app.ready=true;app.dirty=false;app.actorId='';switchScene(p.scenes[0]);redraw()
 }
 export async function boot(){
  onProgress(d=>{if(d.progress&&app.busy){app.busy=d.progress;redraw()}})
@@ -97,9 +101,10 @@ export async function boot(){
 }
 export async function checkTargets(){
  const s=app.s
- for(const t of s.targets){
-  const value=await ask('status',{t,sid:s.id}).catch(()=>'Reconnect')
-  if(app.receipts[t.id]!==value){app.receipts[t.id]=value;redraw()}
+ for(const current of app.page==='Publish'?app.p.scenes:[s])for(const t of current.targets){
+  const value=await ask('status',{t,sid:current.id}).catch(()=>'Reconnect')
+  const key=current.id+'/'+t.id
+  if(app.receipts[key]!==value){app.receipts[key]=value;redraw()}
  }
 }
 const imports=new Map<string,string>()
@@ -110,10 +115,11 @@ export async function refresh(force=false){
   const rows=await ask('refresh',s.importPath)
   if(app.s!==s||app.busy||!s.importPath)return
   const fingerprint=JSON.stringify(rows)
-  if(!force&&imports.get(s.id)===fingerprint)return
-  const same=JSON.stringify(s.lines.filter(l=>l.imported&&!l.removed).map(l=>[l.cue,l.sourceText]))===JSON.stringify(rows.map((r:any)=>[r.cue,r.text]))
+  const key=app.p.id+'/'+s.id
+  if(!force&&imports.get(key)===fingerprint)return
+  const same=JSON.stringify(s.lines.filter(l=>l.imported&&!l.removed).map(l=>[l.cue,l.sourceText,l.track]))===JSON.stringify(rows.map((r:any)=>[r.cue,r.text,r.id||app.p.actors.find(a=>a.name===r.name)?.id]))
   if(!same||force){change(()=>mergeSources(app.p,s,rows));message('Updated '+rows.length+' linked lines')}
-  imports.set(s.id,fingerprint)
+  imports.set(key,fingerprint)
  }catch(e:any){if(force||!imports.has(s.id))message(e.message,true);imports.set(s.id,'error')}
 }
 export async function newProject(name:string){
@@ -124,16 +130,18 @@ export async function importProject(){
  const r=await ask('pickScript')
  if(!r)return
  if(r.script!==undefined){app.source=r.script;open('Paste script');return}
- const s=scene('Imported dialogue')
+ const existing=app.p.scenes.find(s=>s.importPath===r.path)
+ if(existing){switchScene(existing);await refresh(true);return}
+ const s=scene('Dialogue '+(app.p.scenes.length+1))
  s.importPath=r.path
  change(()=>{mergeSources(app.p,s,r.rows);app.p.scenes.push(s)})
- navigate('Script');switchScene(s);message('Imported '+s.lines.length+' lines · no speech requests')
+ if(app.page!=='Scene desk')navigate('Script');switchScene(s);message('Imported '+s.lines.length+' lines · no speech requests')
 }
 export function insertScript(script:string){
  const rows=parseScript(script)
  if(!rows.length)return
  const s=app.s
- let start=duration(s)+.2
+ let start=nextSpeech(s,app.playAt,.2)
  change(()=>{
   for(const row of rows){
    let a=app.p.actors.find(x=>x.name.toLowerCase()===row.name.toLowerCase())
@@ -141,16 +149,16 @@ export function insertScript(script:string){
    addActor(s,a);const l=line(a.id,row.text,start);s.lines.push(l);start+=lengthOf(l)+.25;pick(l)
   }
  })
- app.source='';navigate('Script')
+ app.source='';app.deskTab='Script';navigate(app.page==='Scene desk'?app.page:'Script')
 }
 export function createLine(actorId?:string){
  let a=app.p.actors.find(a=>a.id===actorId)||app.a||app.p.actors[0]
  change(()=>{
   if(!a){a=actor('Narrator');app.p.actors.push(a)}
   addActor(app.s,a)
-  const l=line(a.id,'',duration(app.s)+.12);app.s.lines.push(l);pick(l)
+  const l=line(a.id,'',nextSpeech(app.s,app.playAt,.12));app.s.lines.push(l);pick(l);app.deskTab='Script'
  })
- navigate('Script');setTimeout(()=>{const el=document.getElementById('row-'+app.lineId);el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()},60)
+ navigate(app.page==='Scene desk'?app.page:'Script');setTimeout(()=>{const el=document.getElementById('row-'+app.lineId);el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()},60)
 }
 export function addTake(l:Line,a:Actor|undefined,media:Media,source:string){
  const take={id:id(),stamp:stamp(a,l),source,created:Date.now(),words:l.text,...media}
@@ -222,7 +230,7 @@ export async function preview(l?:Line,raw?:string){
  stop()
  const token=playToken
  await job('Preparing playback',async()=>{
-   const picture=!focus&&app.page==='Picture'&&app.s.picture
+   const picture=!focus&&['Picture','Scene desk'].includes(app.page)&&app.s.picture
    const file=raw||(picture?await ask('picture-preview',{s:app.s,actors:app.p.actors,reference:app.reference}):await ask('render',{scene:app.s,mode:l?'clip':'mix',focus}))
   if(app.cancel)return
   const pos=l||raw||app.playAt>(picture?picture.seconds:duration(app.s))-.01?0:app.playAt
@@ -233,10 +241,34 @@ export async function send(t?:Target){
  const s=app.s
  stop()
  await job(t?'Publishing to '+t.label:'Rendering WAV files',async()=>{
-  const r=await ask(t?'publish':'export',{t,s,actors:app.p.actors})
+  const r=await ask(t?'publish':'export',{t,s,actors:app.p.actors,projectId:app.p.syncId})
   if(!r)return
-  if(t){app.receipts[t.id]='Queued';setTimeout(checkTargets,1500)}
+  if(t){const k=s.id+'/'+t.id;app.receipts[k]=r.unchanged?'Unchanged':'Queued';app.published[k]=publishKey(s,t);app.outcomes[k]='';setTimeout(checkTargets,1500)}
+  if(r.unchanged){message('Already published · no changes');return}
   message((t?'Published ':'Exported ')+r.count+' files'+(r.held.length?' · '+r.held.length+' held for review':''))
  })
 }
 export function renameActor(a:Actor,name:string){a.name=name;for(const s of app.p.scenes)for(const tr of s.tracks)if(tr.id===a.id)tr.name=name}
+export async function publishProject(t:Target){
+ stop()
+ const scenes=app.p.scenes.filter(x=>x.targets.some(y=>y.id===t.id))
+ await job('Publishing scenes',async()=>{
+  let sent=0,skipped=0,held=0
+  for(const s of scenes){
+   if(app.cancel)break
+   const dest=s.targets.find(x=>x.id===t.id)!,k=s.id+'/'+t.id
+   app.busy='Publishing '+s.name;redraw()
+   try{
+    const r=await ask('publish',{s,t:dest,actors:app.p.actors,projectId:app.p.syncId})
+    if(r.unchanged)skipped++;else sent++
+    if(r.held.length)held++
+    app.published[k]=publishKey(s,dest)
+    app.receipts[k]=r.unchanged?'Unchanged':'Queued'
+    app.outcomes[k]=r.held.length?r.held.length+' held':''
+    app.receipts[k]=await ask('status',{t:dest,sid:s.id}).catch(()=>'Reconnect')
+   }catch(e:any){held++;app.outcomes[k]=e.message.replace(/^.*?Error: /,'')}
+  }
+  checkTargets()
+  message((app.cancel?'Stopped · ':'')+sent+' published · '+skipped+' unchanged · '+held+' with holds',!!held)
+ })
+}
