@@ -1,0 +1,35 @@
+const {_electron}=require('playwright-core'),path=require('node:path'),assert=require('node:assert/strict')
+async function run(){
+ const env={...process.env,FOLEY_TEST_HOME:path.resolve('qa/video-'+Date.now())}
+ delete env.ELECTRON_RUN_AS_NODE
+ const app=await _electron.launch({executablePath:process.argv[2]?path.resolve(process.argv[2]):require('electron'),args:process.argv[2]?[]:['.'],env,timeout:30000})
+ try{
+  const p=await app.firstWindow()
+  p.setDefaultTimeout(18000)
+  const btn=name=>p.getByRole('button',{name,exact:true})
+  await btn('Picture').click()
+  await app.evaluate(({dialog},f)=>{dialog.showOpenDialog=async()=>({filePaths:[f],canceled:false})},path.resolve('qa/camera/Blender.mp4'))
+  await btn('Import video').click()
+  const v=p.locator('video')
+  await p.waitForFunction(()=>document.querySelector('video')?.readyState>=2)
+  const state=async()=>console.log(await v.evaluate(e=>[e.currentTime,e.duration,e.ended,e.paused,e.seeking,e.seekable.length,e.seekable.length&&e.seekable.end(0),e.currentSrc]))
+  await state()
+  await p.getByTitle('Next frame').click()
+  await p.waitForTimeout(250)
+  await state()
+  await btn('Play picture').click()
+  await p.waitForFunction(()=>document.querySelector('video')?.src.includes('picture-')&&document.querySelector('video').currentTime>0)
+  await p.waitForFunction(()=>document.querySelector('video').currentTime>.13)
+  await p.waitForFunction(()=>document.querySelector('video').paused&&document.querySelector('video').currentTime<.001)
+  await state()
+  await p.getByTitle('Next frame').click()
+  await p.waitForTimeout(250)
+  await state()
+  assert(Math.abs(await v.evaluate(e=>e.currentTime)-1/24)<.01)
+  await btn('Original audio').click()
+  await btn('Play picture').click()
+  await p.waitForFunction(()=>document.querySelector('video').currentTime>.08)
+  console.log('PASS picture controls')
+ }finally{await app.close()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1})

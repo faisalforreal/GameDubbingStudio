@@ -1,0 +1,10 @@
+Foley Studio calls the separate ffmpeg and ffprobe programs from the local MSYS2 MinGW64 FFmpeg package, with its shared library dependencies. This build of FFmpeg uses GPL version 3 features. See GPL-3.0.txt.
+
+FFmpeg project and source
+https://ffmpeg.org/
+https://git.ffmpeg.org/ffmpeg.git
+MSYS2 package and build recipes
+https://packages.msys2.org/package/mingw-w64-x86_64-ffmpeg
+https://github.com/msys2/MINGW-packages/tree/master/mingw-w64-ffmpeg
+
+This package was assembled for personal local use. Before redistributing it, supply the complete corresponding sources for the exact binaries and review the notices and redistribution terms for all dependencies. Electron and Chromium license notices accompany the executable.

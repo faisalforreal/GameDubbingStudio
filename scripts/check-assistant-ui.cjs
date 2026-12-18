@@ -1,0 +1,35 @@
+const {_electron}=require('playwright-core'),path=require('node:path'),assert=require('node:assert/strict')
+async function main(){
+ const env={...process.env,FOLEY_TEST_HOME:path.resolve('qa/assistant-ui-'+Date.now())}
+ delete env.ELECTRON_RUN_AS_NODE
+ const app=await _electron.launch({executablePath:process.argv[2]?path.resolve(process.argv[2]):require('electron'),args:process.argv[2]?[]:['.'],env,timeout:36000})
+ const p=await app.firstWindow()
+ p.setDefaultTimeout(30000)
+ const button=name=>p.getByRole('button',{name,exact:true})
+ try{
+  await p.locator('.project').click()
+  await button('New project').click()
+  await p.locator('.workspacePanel input').fill('Synthetic speaker test')
+  await button('Create').click()
+  await button('Paste script').click()
+  await p.locator('.workspacePanel textarea').fill('Avery: Testing the microphone.')
+  await button('Add dialogue').click()
+  await button('Timeline').click()
+  const original=await p.getByLabel('Start (s)',{exact:true}).inputValue()
+  assert.notEqual(original,'2')
+  await button('Assistant').click()
+  await p.getByText('Connected via ChatGPT').waitFor()
+  await p.getByLabel('Ask Codex',{exact:true}).fill('Use studio_edit to set the first line to start at 2 seconds. Make only this change.')
+  await button('Send').click()
+  await p.waitForFunction(()=>document.querySelector('.proposal')||document.querySelector('.chatLog .bad'),undefined,{timeout:130000})
+  console.log(await p.locator('.chatLog').innerText())
+  await p.screenshot({path:'output/playwright/review.png'})
+  await button('Apply').click()
+  await button('Timeline').click()
+  assert.equal(await p.getByLabel('Start (s)',{exact:true}).inputValue(),'2')
+  await p.getByTitle('Undo',{exact:true}).click()
+  assert.equal(await p.getByLabel('Start (s)',{exact:true}).inputValue(),original)
+  console.log('PASS live Codex, review, apply and undo')
+ }finally{await app.close()}
+}
+main().catch(e=>{console.error(e);process.exitCode=1})
